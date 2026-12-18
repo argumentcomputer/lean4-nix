@@ -462,5 +462,19 @@
     "x86_64-linux": {
       "hash": "sha256-R79LvXj3DC6WcFmKtxJNkrbvtzMP8z5fu0Aw9v1y5OQ="
     }
+  },
+  "v4.37.1": {
+    "aarch64-darwin": {
+      "hash": "sha256-DfYSOvf8dWvZ9WiK/r9wDxv2QS2ZflgbJ+NBr7RcinU="
+    },
+    "aarch64-linux": {
+      "hash": "sha256-WKki35Hz/7CEY58MrMLPNwcWxSCkHSbCpNp+IvwxB48="
+    },
+    "x86_64-darwin": {
+      "hash": "sha256-7F3njB7ldJto3iMOcYEhHZmreVF7Z01j8F3e7pRoKyc="
+    },
+    "x86_64-linux": {
+      "hash": "sha256-3TVNjxJBTePKnFMpDHDDj0JyvW1sm2Wdok/TQ4hzvqE="
+    }
   }
 }
