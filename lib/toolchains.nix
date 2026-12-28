@@ -6,8 +6,8 @@
   cadical,
   clang,
   lld,
+  llvmPackages,
   makeWrapper,
-  fixDarwinDylibNames,
   autoPatchelfHook,
   ...
 }:
@@ -21,9 +21,10 @@ let
 
   # Fetches a released Lean toolchain and patches it to run under Nix: the
   # shipped clang and its headers are replaced with the nixpkgs ones, ELF
-  # interpreters are rewritten on Linux, dylib names fixed on Darwin, and the
-  # entry points get `lld` on `PATH` so `leanc` can link, plus `cadical`, which
-  # `bv-decide` shells out to and the release tarball does not ship.
+  # interpreters are rewritten on Linux, Darwin binaries keep their upstream
+  # signatures and `@rpath` intact, and the entry points get `lld` on `PATH` so
+  # `leanc` can link, plus `cadical` for `bv-decide` on releases whose tarball
+  # does not ship one.
   fetchBinaryLean =
     tag: toolchain:
     let
@@ -40,8 +41,10 @@ let
             or "https://github.com/leanprover/lean4/releases/download/${tag}/lean-${version}-${system-tag}.tar.zst";
         hash = toolchain.${system}.hash;
       };
+      # `leanc` links with `-fuse-ld=lld`. On Linux, use the wrapped `ld.lld` so
+      # that executables get a runpath to the Lean shared libraries.
       compile-bin = lib.makeBinPath [
-        lld
+        (if stdenv.isLinux then llvmPackages.bintools else lld)
         cadical
       ];
     in
@@ -49,20 +52,30 @@ let
       pname = "lean";
       inherit version;
       src = tarball;
+      # Upstream's darwin release binaries are already signed and resolve
+      # through `@rpath`; stripping or rewriting them invalidates arm64
+      # signatures and overflows the Mach-O header pad.
+      dontStrip = stdenv.isDarwin;
       nativeBuildInputs = [
         zstd
         makeWrapper
       ]
-      ++ lib.optional stdenv.isDarwin fixDarwinDylibNames
       ++ lib.optionals stdenv.isLinux [
         autoPatchelfHook
         stdenv.cc.cc.lib
       ];
+      # Patch only `bin/` and Lean's own shared-lib subdirs, leaving top-level
+      # `$out/lib/*.so*` untouched: Lean 4.35+'s LLVM-built shared libraries
+      # (`libc++.so.1.0`, `libc++abi.so.1.0`, `libLLVM.so.*`, `libclang-cpp.so.*`)
+      # already carry `RUNPATH = $ORIGIN/../lib` (all non-glibc deps live in
+      # `$out/lib`), and `patchelf` 0.15.2 corrupts them when expanding PHDR by
+      # moving `.init`/`.plt` into a non-executable RW segment (segfaulting
+      # bundled `bin/cadical` and any consumer of `$out/lib/libc++.so.1`).
+      dontAutoPatchelf = true;
       # Use `rm -f` here since not all of these executables exist on every platform
       installPhase = ''
         mkdir -p $out/
         rm -f bin/{clang,ld.lld,llvm-ar}
-        ln -s ${clang}/bin/clang bin/
 
         # Replace includes
         rm -r include/clang
@@ -73,6 +86,25 @@ let
 
         mv ./* $out/
 
+        # Lean 4.35+'s `lean.h` skips `<math.h>` only when Clang 22+'s
+        # `__builtin_elementwise_{minimum,maximum}num` builtins exist, while
+        # Lake invokes `bin/clang` with `-nostdinc -isystem $out/include/clang`.
+        # On older nixpkgs Clang (e.g. 21), `clang-wrapper` drops libc headers
+        # under `-nostdinc`; appending `libc_dev/include` after `-isystem`
+        # restores the `<math.h>` fallback without affecting linking.
+        ${
+          if clang ? libc_dev && clang.libc_dev != null then
+            ''
+              makeWrapper ${clang}/bin/clang $out/bin/clang \
+                --suffix C_INCLUDE_PATH : ${clang.libc_dev}/include \
+                --suffix CPLUS_INCLUDE_PATH : ${clang.libc_dev}/include
+            ''
+          else
+            ''
+              ln -s ${clang}/bin/clang $out/bin/clang
+            ''
+        }
+
         wrapProgram $out/bin/lean \
           --prefix PATH : ${compile-bin}
         wrapProgram $out/bin/leanmake \
@@ -81,6 +113,19 @@ let
           --prefix PATH : ${compile-bin}
         wrapProgram $out/bin/lake \
           --prefix PATH : ${compile-bin}
+      '';
+      postFixup = lib.optionalString stdenv.isLinux ''
+        addAutoPatchelfSearchPath --no-recurse "$out/lib"
+        if [ -d "$out/lib/lean" ]; then
+          addAutoPatchelfSearchPath --no-recurse "$out/lib/lean"
+        fi
+        patchelfDirs=("$out/bin")
+        for d in "$out/lib/lean" "$out/lib/lean-beam"; do
+          if [ -d "$d" ]; then
+            patchelfDirs+=("$d")
+          fi
+        done
+        autoPatchelf -- "''${patchelfDirs[@]}"
       '';
       meta.mainProgram = "lean";
     };

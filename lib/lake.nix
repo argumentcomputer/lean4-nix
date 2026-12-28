@@ -17,9 +17,13 @@ let
     let
       manifest = lib.importJSON manifestFile;
     in
-    lib.warnIf (manifest.version != "1.1.0" && manifest.version != "1.2.0") (
-      "Unknown version: " + builtins.toString manifest.version
-    ) manifest;
+    lib.warnIf (
+      !(lib.elem manifest.version [
+        "1.1.0"
+        "1.2.0"
+        "1.3.0"
+      ])
+    ) ("Unknown version: " + builtins.toString manifest.version) manifest;
   # An internal wrapper around `mkDerivation` which sets up the lake manifest and runs `lake build`. End users should call `buildDeps` and `mkPackage` instead
   mkLakeDerivation =
     args@{
